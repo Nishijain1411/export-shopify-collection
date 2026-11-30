@@ -1,0 +1,116 @@
+
+# ---------------------------------------
+# Environment files and secrets
+# ---------------------------------------
+.env
+.env.*
+!.env.example
+!.env.testing.example
+auth.json
+
+# ---------------------------------------
+# Dependencies
+# ---------------------------------------
+/vendor/
+/node_modules/
+
+# ---------------------------------------
+# Laravel generated files
+# ---------------------------------------
+/bootstrap/cache/*.php
+/storage/*.key
+/storage/pail
+/storage/logs/*
+/storage/framework/cache/*
+/storage/framework/sessions/*
+/storage/framework/views/*
+/storage/framework/testing/*
+/storage/app/private/*
+/storage/app/public/*
+
+# Keep directory structure
+!/storage/logs/.gitignore
+!/storage/framework/cache/.gitignore
+!/storage/framework/sessions/.gitignore
+!/storage/framework/views/.gitignore
+!/storage/framework/testing/.gitignore
+!/storage/app/private/.gitignore
+!/storage/app/public/.gitignore
+
+# ---------------------------------------
+# Public generated files
+# ---------------------------------------
+/public/build/
+/public/hot
+/public/storage
+/public/fonts-manifest.dev.json
+
+# ---------------------------------------
+# Laravel testing and debugging
+# ---------------------------------------
+.phpunit.result.cache
+/.phpunit.cache
+/coverage
+.phpunit-watcher.yml
+
+# ---------------------------------------
+# Database local files
+# ---------------------------------------
+/database/*.sqlite
+/database/*.sqlite-*
+
+# ---------------------------------------
+# IDE and editor configurations
+# ---------------------------------------
+/.idea/
+/.vscode/
+/.nova/
+/.cursor/
+/.zed/
+/.codex/
+.phpactor.json
+_ide_helper.php
+
+# ---------------------------------------
+# Operating system files
+# ---------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------------------------------------
+# Logs and temporary files
+# ---------------------------------------
+*.log
+*.tmp
+*.bak
+*.swp
+*.swo
+
+# ---------------------------------------
+# Build and frontend generated files
+# ---------------------------------------
+/dist/
+/.cache/
+/.parcel-cache/
+
+# ---------------------------------------
+# Laravel local development
+# ---------------------------------------
+Homestead.json
+Homestead.yaml
+
+# ---------------------------------------
+# Optional local tool files
+# ---------------------------------------
+/.phpunit.cache/
+/.phpstorm.meta.php
+
+# ---------------------------------------
+# Keep important project files tracked
+# ---------------------------------------
+!composer.json
+!composer.lock
+!package.json
+!package-lock.json
+!vite.config.js
