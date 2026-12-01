@@ -188,17 +188,51 @@
         </div>
     @endif
 
-    @if (session('warning'))
-        <div class="alert alert-warning">
-            <div>{{ session('warning') }}</div>
+    @if (session('warning') || session('error'))
+        <div class="alert {{ session('error') ? 'alert-danger' : 'alert-warning' }}">
+            <div><strong>{{ session('error') ?? session('warning') }}</strong></div>
+
+            @if (session('import_error_summary'))
+                <div style="margin-top: 10px;">
+                    <strong>Failure Reasons:</strong>
+                    <ul style="margin: 6px 0 0 18px; padding: 0;">
+                        @foreach (session('import_error_summary') as $reason => $count)
+                            <li>{{ $reason }} <strong>({{ $count }} {{ $count === 1 ? 'row' : 'rows' }})</strong></li>
+                        @endforeach
+                    </ul>
+                </div>
+            @endif
+
             @if (session('import_errors'))
-                <pre>{{ json_encode(session('import_errors'), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) }}</pre>
+                <details style="margin-top: 10px;" open>
+                    <summary style="cursor: pointer; font-weight: 600;">Show failed row details (first {{ count(session('import_errors')) }})</summary>
+                    <div style="max-height: 260px; overflow-y: auto; margin-top: 8px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; color: #0f172a;">
+                        <table>
+                            <thead>
+                            <tr>
+                                <th>Row</th>
+                                <th>Title</th>
+                                <th>Handle</th>
+                                <th>Field</th>
+                                <th>Error Reason</th>
+                            </tr>
+                            </thead>
+                            <tbody>
+                            @foreach (session('import_errors') as $err)
+                                <tr>
+                                    <td>#{{ $err['line'] ?? '?' }}</td>
+                                    <td>{{ ($err['title'] ?? '') !== '' ? $err['title'] : '-' }}</td>
+                                    <td><code>{{ ($err['handle'] ?? '') !== '' ? $err['handle'] : '-' }}</code></td>
+                                    <td>{{ ($err['field'] ?? '') !== '' ? $err['field'] : '-' }}</td>
+                                    <td>{{ $err['message'] ?? json_encode($err) }}</td>
+                                </tr>
+                            @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
             @endif
         </div>
-    @endif
-
-    @if (session('error'))
-        <div class="alert alert-danger">{{ session('error') }}</div>
     @endif
 
     @if ($errors->any())

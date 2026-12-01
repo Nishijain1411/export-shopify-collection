@@ -104,14 +104,23 @@ class ShopifyDashboardController extends Controller
                     productsCsvPath: $prodPath
                 );
 
-                $summary = $result['result'] ?? ['succeeded_count' => 0, 'error_count' => 0, 'errors' => []];
+                $summary = $result['result'] ?? ['succeeded_count' => 0, 'error_count' => 0, 'error_summary' => [], 'errors' => []];
+                $errorSummary = $summary['error_summary'] ?? [];
                 $msg = "Collections import finished: {$summary['succeeded_count']} succeeded, {$summary['error_count']} failed.";
 
-                if (!empty($summary['errors'])) {
+                if (!empty($errorSummary)) {
+                    $topReason = array_key_first($errorSummary);
+                    $msg .= " Reason: {$topReason} ({$errorSummary[$topReason]}).";
+                }
+
+                if (!empty($summary['errors']) || $summary['error_count'] > 0) {
+                    $flashKey = $summary['succeeded_count'] === 0 ? 'error' : 'warning';
+
                     return redirect()
                         ->route('shopify.dashboard')
-                        ->with('warning', $msg)
-                        ->with('import_errors', $summary['errors']);
+                        ->with($flashKey, $msg)
+                        ->with('import_error_summary', $errorSummary)
+                        ->with('import_errors', $summary['errors'] ?? []);
                 }
 
                 return redirect()->route('shopify.dashboard')->with('status', $msg);
@@ -131,15 +140,31 @@ class ShopifyDashboardController extends Controller
                 articlesCsvPath: $articlesPath
             );
 
-            $blogSummary = $result['blogs']['result'] ?? ['succeeded_count' => 0, 'error_count' => 0, 'errors' => []];
-            $artSummary = $result['articles']['result'] ?? ['succeeded_count' => 0, 'error_count' => 0, 'errors' => []];
+            $blogSummary = $result['blogs']['result'] ?? ['succeeded_count' => 0, 'error_count' => 0, 'error_summary' => [], 'errors' => []];
+            $artSummary = $result['articles']['result'] ?? ['succeeded_count' => 0, 'error_count' => 0, 'error_summary' => [], 'errors' => []];
+            $totalSucceeded = ($blogSummary['succeeded_count'] ?? 0) + ($artSummary['succeeded_count'] ?? 0);
+            $totalErrors = ($blogSummary['error_count'] ?? 0) + ($artSummary['error_count'] ?? 0);
+
+            $mergedSummary = $blogSummary['error_summary'] ?? [];
+            foreach (($artSummary['error_summary'] ?? []) as $reason => $count) {
+                $mergedSummary[$reason] = ($mergedSummary[$reason] ?? 0) + $count;
+            }
+            arsort($mergedSummary);
+
             $msg = "Blogs & Articles import finished: Blogs ({$blogSummary['succeeded_count']} ok / {$blogSummary['error_count']} err), Articles ({$artSummary['succeeded_count']} ok / {$artSummary['error_count']} err).";
+            if (!empty($mergedSummary)) {
+                $topReason = array_key_first($mergedSummary);
+                $msg .= " Reason: {$topReason} ({$mergedSummary[$topReason]}).";
+            }
 
             $allErrors = array_merge($blogSummary['errors'] ?? [], $artSummary['errors'] ?? []);
-            if (!empty($allErrors)) {
+            if (!empty($allErrors) || $totalErrors > 0) {
+                $flashKey = $totalSucceeded === 0 ? 'error' : 'warning';
+
                 return redirect()
                     ->route('shopify.dashboard')
-                    ->with('warning', $msg)
+                    ->with($flashKey, $msg)
+                    ->with('import_error_summary', $mergedSummary)
                     ->with('import_errors', $allErrors);
             }
 

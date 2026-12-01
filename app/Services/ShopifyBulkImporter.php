@@ -626,24 +626,51 @@ GRAPHQL;
 
     /**
      * Stream and summarize a bulk mutation result JSONL file.
+     * Optionally correlates __lineNumber with the input variables JSONL so errors include title/handle.
      *
-     * @return array{total_lines: int, succeeded_count: int, error_count: int, errors: array[], created_records: array[]}
+     * @return array{total_lines: int, succeeded_count: int, error_count: int, error_summary: array<string, int>, errors: array[], created_records: array[]}
      */
-    public function parseBulkMutationResult(string $jsonlPath): array
+    public function parseBulkMutationResult(string $jsonlPath, ?string $inputJsonlPath = null): array
     {
+        $inputMetaByLine = [];
+        if ($inputJsonlPath && file_exists($inputJsonlPath)) {
+            $idx = 0;
+            foreach ($this->streamJsonl($inputJsonlPath) as $inputRow) {
+                $entity = $inputRow['input'] ?? $inputRow['blog'] ?? $inputRow['article'] ?? [];
+                $inputMetaByLine[$idx] = [
+                    'title' => (string) ($entity['title'] ?? ''),
+                    'handle' => (string) ($entity['handle'] ?? ''),
+                ];
+                $idx++;
+            }
+        }
+
         $totalLines = 0;
         $succeededCount = 0;
         $errorCount = 0;
+        $errorSummary = [];
         $errors = [];
         $createdRecords = [];
 
         foreach ($this->streamJsonl($jsonlPath) as $record) {
             $totalLines++;
+            $lineIndex = isset($record['__lineNumber']) ? (int) $record['__lineNumber'] : ($totalLines - 1);
+            $meta = $inputMetaByLine[$lineIndex] ?? ['title' => '', 'handle' => ''];
 
             if (!empty($record['errors'])) {
                 $errorCount++;
+                $messages = array_map(fn ($e) => (string) ($e['message'] ?? json_encode($e)), (array) $record['errors']);
+                $joined = implode('; ', $messages);
+                $errorSummary[$joined] = ($errorSummary[$joined] ?? 0) + 1;
+
                 if (count($errors) < 50) {
-                    $errors[] = ['line' => $totalLines, 'errors' => $record['errors']];
+                    $errors[] = [
+                        'line' => $lineIndex + 1,
+                        'title' => $meta['title'],
+                        'handle' => $meta['handle'],
+                        'field' => '',
+                        'message' => $joined,
+                    ];
                 }
                 continue;
             }
@@ -659,12 +686,22 @@ GRAPHQL;
                 if (!empty($payload['userErrors'])) {
                     $lineHasUserErrors = true;
                     $errorCount++;
-                    if (count($errors) < 50) {
-                        $errors[] = [
-                            'line' => $totalLines,
-                            'mutation' => $mutationName,
-                            'userErrors' => $payload['userErrors'],
-                        ];
+
+                    foreach ($payload['userErrors'] as $err) {
+                        $msg = (string) ($err['message'] ?? 'Unknown Shopify error');
+                        $errorSummary[$msg] = ($errorSummary[$msg] ?? 0) + 1;
+
+                        if (count($errors) < 50) {
+                            $field = is_array($err['field'] ?? null) ? implode('.', $err['field']) : (string) ($err['field'] ?? '');
+                            $errors[] = [
+                                'line' => $lineIndex + 1,
+                                'mutation' => $mutationName,
+                                'title' => $meta['title'],
+                                'handle' => $meta['handle'],
+                                'field' => $field,
+                                'message' => $msg,
+                            ];
+                        }
                     }
                 } else {
                     foreach (['collection', 'blog', 'article'] as $entityKey) {
@@ -683,10 +720,13 @@ GRAPHQL;
             }
         }
 
+        arsort($errorSummary);
+
         return [
             'total_lines' => $totalLines,
             'succeeded_count' => $succeededCount,
             'error_count' => $errorCount,
+            'error_summary' => $errorSummary,
             'errors' => $errors,
             'created_records' => $createdRecords,
         ];
@@ -748,10 +788,10 @@ GRAPHQL;
 
         $completed = $this->pollMutationUntilComplete(5, 600, $onProgress);
 
-        $summary = ['total_lines' => 0, 'succeeded_count' => 0, 'error_count' => 0, 'errors' => []];
+        $summary = ['total_lines' => 0, 'succeeded_count' => 0, 'error_count' => 0, 'error_summary' => [], 'errors' => []];
         if (!empty($completed['url'])) {
             $resultPath = $this->downloadResult($completed['url']);
-            $summary = $this->parseBulkMutationResult($resultPath);
+            $summary = $this->parseBulkMutationResult($resultPath, $built['jsonl_path']);
         }
 
         return [
@@ -809,7 +849,7 @@ GRAPHQL;
 
             if (!empty($completedBlogs['url'])) {
                 $blogResultPath = $this->downloadResult($completedBlogs['url']);
-                $parsedBlogs = $this->parseBulkMutationResult($blogResultPath);
+                $parsedBlogs = $this->parseBulkMutationResult($blogResultPath, $blogsBuilt['jsonl_path']);
                 $blogResult['result'] = $parsedBlogs;
 
                 foreach ($parsedBlogs['created_records'] as $created) {
@@ -852,7 +892,7 @@ GRAPHQL;
 
                 if (!empty($completedArticles['url'])) {
                     $artResultPath = $this->downloadResult($completedArticles['url']);
-                    $articleResult['result'] = $this->parseBulkMutationResult($artResultPath);
+                    $articleResult['result'] = $this->parseBulkMutationResult($artResultPath, $articlesBuilt['jsonl_path']);
                 }
             }
         }

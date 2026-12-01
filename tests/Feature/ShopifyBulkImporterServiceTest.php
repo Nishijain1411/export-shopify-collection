@@ -341,4 +341,34 @@ class ShopifyBulkImporterServiceTest extends TestCase
         $this->assertSame('ALPHA_DESC', json_decode($lines[1], true)['input']['sortOrder']);
         $this->assertSame('CREATED', json_decode($lines[2], true)['input']['sortOrder']);
     }
+
+    public function test_parse_bulk_mutation_result_groups_reasons_and_correlates_titles(): void
+    {
+        $inputJsonl = $this->tempDir . DIRECTORY_SEPARATOR . 'input.jsonl';
+        file_put_contents($inputJsonl, implode("\n", [
+            json_encode(['input' => ['title' => 'First Collection', 'handle' => 'first-col']]),
+            json_encode(['input' => ['title' => 'Second Collection', 'handle' => 'second-col']]),
+        ]) . "\n");
+
+        $resultJsonl = $this->tempDir . DIRECTORY_SEPARATOR . 'result.jsonl';
+        file_put_contents($resultJsonl, implode("\n", [
+            json_encode([
+                'data' => ['collectionCreate' => ['collection' => null, 'userErrors' => [['field' => ['handle'], 'message' => 'Handle has already been taken']]]],
+                '__lineNumber' => 0,
+            ]),
+            json_encode([
+                'data' => ['collectionCreate' => ['collection' => null, 'userErrors' => [['field' => ['handle'], 'message' => 'Handle has already been taken']]]],
+                '__lineNumber' => 1,
+            ]),
+        ]) . "\n");
+
+        $parsed = $this->getImporter()->parseBulkMutationResult($resultJsonl, $inputJsonl);
+
+        $this->assertSame(0, $parsed['succeeded_count']);
+        $this->assertSame(2, $parsed['error_count']);
+        $this->assertSame(['Handle has already been taken' => 2], $parsed['error_summary']);
+        $this->assertSame('First Collection', $parsed['errors'][0]['title']);
+        $this->assertSame('first-col', $parsed['errors'][0]['handle']);
+        $this->assertSame('handle', $parsed['errors'][0]['field']);
+    }
 }

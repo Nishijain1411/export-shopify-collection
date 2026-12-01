@@ -85,6 +85,45 @@ class ShopifyDashboardTest extends TestCase
         $response->assertSessionHas('status', 'Collections import finished: 1 succeeded, 0 failed.');
     }
 
+    public function test_dashboard_import_displays_failure_reasons_clearly(): void
+    {
+        $csvContent = "shopify_id,title,handle\ngid://shopify/Collection/1,Test Col,test-col\n";
+        $uploadedFile = UploadedFile::fake()->createWithContent('dup.csv', $csvContent);
+
+        $this->mock(ShopifyBulkImporter::class, function (MockInterface $mock) {
+            $mock->shouldReceive('importCollectionsFromCsv')
+                ->once()
+                ->andReturn([
+                    'status' => 'completed',
+                    'result' => [
+                        'succeeded_count' => 0,
+                        'error_count' => 2,
+                        'error_summary' => ['Handle has already been taken' => 2],
+                        'errors' => [
+                            [
+                                'line' => 1,
+                                'title' => 'Test Col',
+                                'handle' => 'test-col',
+                                'field' => 'handle',
+                                'message' => 'Handle has already been taken',
+                            ],
+                        ],
+                    ],
+                ]);
+        });
+
+        $response = $this->followingRedirects()->post('/shopify/import', [
+            'import_type' => 'collections',
+            'collections_file' => $uploadedFile,
+        ]);
+
+        $response->assertStatus(200);
+        $response->assertSee('Collections import finished: 0 succeeded, 2 failed. Reason: Handle has already been taken (2).');
+        $response->assertSee('Failure Reasons:');
+        $response->assertSee('Test Col');
+        $response->assertSee('test-col');
+    }
+
     public function test_dashboard_csv_download_returns_file_and_blocks_invalid_paths(): void
     {
         $this->get('/shopify/csv/collections_20261201_160000_dummy.csv')
