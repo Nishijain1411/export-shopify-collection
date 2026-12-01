@@ -38,6 +38,8 @@ return [
     'shopify' => [
         'store' => env('SHOPIFY_STORE', 'noodoll.myshopify.com'),
         'admin_token' => env('SHOPIFY_ADMIN_TOKEN'),
+        'client_id' => env('SHOPIFY_CLIENT_ID'),
+        'client_secret' => env('SHOPIFY_CLIENT_SECRET'),
         'api_version' => env('SHOPIFY_API_VERSION', '2024-10'),
         'webhook_secret' => env('SHOPIFY_WEBHOOK_SECRET'),
     ],

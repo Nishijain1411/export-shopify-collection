@@ -71,15 +71,24 @@ Add the following to your `.env` file:
 ```env
 SHOPIFY_STORE=noodoll.myshopify.com
 SHOPIFY_ADMIN_TOKEN=shpat_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# Or, for Dev Dashboard custom apps without a static Admin token:
+SHOPIFY_CLIENT_ID=
+SHOPIFY_CLIENT_SECRET=
 SHOPIFY_API_VERSION=2024-10
 SHOPIFY_WEBHOOK_SECRET=shpss_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
 ### Required Shopify App API Scopes
 
-When creating or configuring your Custom App in the Shopify Admin (*Settings > Apps and sales channels > Develop apps*), grant the following **Admin API scopes**:
-- `read_products`: Required for accessing collections and collection products.
-- `read_content`: Required for accessing blogs and blog articles.
+When creating or configuring your app in the Shopify Admin or Dev Dashboard, grant the following **Admin API scopes**:
+- **For Export:**
+  - `read_products`: Required for accessing collections and collection products.
+  - `read_content`: Required for accessing blogs and blog articles.
+  - Enable **Allow bulk queries** under *API access requests → Run bulk operations* (Partner/Dev Dashboard).
+- **For Import:**
+  - `write_products`: Required for creating collections and linking products.
+  - `write_content`: Required for creating blogs and articles.
+  - Enable **Allow bulk mutations** under *API access requests → Run bulk operations* (Partner/Dev Dashboard).
 
 ### Database Setup
 
@@ -117,6 +126,39 @@ php artisan shopify:export all --no-db
 
 # Persist only to DB (skip CSV)
 php artisan shopify:export all --no-csv
+```
+
+### Running the Bulk Import via Artisan
+
+Imports use Shopify's **Staged Uploads + GraphQL Bulk Mutation API (`stagedUploadsCreate` + `bulkOperationRunMutation`)** and automatically pick up the latest CSV files in `storage/app/shopify/` unless explicit paths are passed:
+
+```bash
+# Dry-run: generate JSONL mutation variable files locally without touching Shopify
+php artisan shopify:import all --dry-run
+
+# Import latest collections (+ products) and blogs (+ articles) CSVs into Shopify
+php artisan shopify:import all
+
+# Import only collections (auto-matches collection_products CSV)
+php artisan shopify:import collections
+
+# Import collections into a different store by resolving product handles to target Product GIDs
+php artisan shopify:import collections --resolve-handles
+
+# Import only blogs and articles
+php artisan shopify:import blogs
+
+# Specify explicit CSV paths
+php artisan shopify:import collections --collections-csv=storage/app/shopify/collections_20261201_074211.csv --products-csv=storage/app/shopify/collection_products_20261201_074211.csv
+
+# Import CSVs into local database tables only (without pushing to Shopify)
+php artisan shopify:import all --to-db
+
+# Dispatch import to background queue
+php artisan shopify:import all --queue
+
+# Check status of the current Shopify bulk MUTATION operation
+php artisan shopify:import --status
 ```
 
 ### Background Queue Worker

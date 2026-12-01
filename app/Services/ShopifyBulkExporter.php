@@ -7,43 +7,32 @@ use App\Models\ShopifyArticle;
 use App\Models\ShopifyBlog;
 use App\Models\ShopifyCollection;
 use App\Models\ShopifyCollectionProduct;
+use App\Services\Concerns\InteractsWithShopifyApi;
 use Carbon\Carbon;
 use Generator;
-use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\File;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use RuntimeException;
 
 class ShopifyBulkExporter
 {
-    protected string $store;
-    protected string $adminToken;
-    protected string $apiVersion;
-    protected ?string $webhookSecret;
+    use InteractsWithShopifyApi;
 
     public function __construct(
         ?string $store = null,
         ?string $adminToken = null,
         ?string $apiVersion = null,
-        ?string $webhookSecret = null
+        ?string $webhookSecret = null,
+        ?string $clientId = null,
+        ?string $clientSecret = null
     ) {
-        $rawStore = $store ?: config('services.shopify.store', 'noodoll.myshopify.com');
-        // Normalize store domain: strip http://, https://, and trailing slashes
-        $this->store = preg_replace('#^https?://#', '', rtrim((string) $rawStore, '/'));
-        $this->adminToken = (string) ($adminToken ?: config('services.shopify.admin_token'));
-        $this->apiVersion = (string) ($apiVersion ?: config('services.shopify.api_version', '2024-10'));
-        $this->webhookSecret = $webhookSecret ?: config('services.shopify.webhook_secret');
-    }
-
-    public function getStore(): string
-    {
-        return $this->store;
-    }
-
-    public function getApiVersion(): string
-    {
-        return $this->apiVersion;
+        $this->initShopifyCredentials(
+            store: $store,
+            adminToken: $adminToken,
+            apiVersion: $apiVersion,
+            webhookSecret: $webhookSecret,
+            clientId: $clientId,
+            clientSecret: $clientSecret
+        );
     }
 
     /**
@@ -66,20 +55,20 @@ class ShopifyBulkExporter
         ]);
 
         $mutation = <<<'GRAPHQL'
-mutation BulkOperationRunQuery($query: String!) {
-  bulkOperationRunQuery(query: $query) {
-    bulkOperation {
-      id
-      status
-      createdAt
-    }
-    userErrors {
-      field
-      message
-    }
-  }
-}
-GRAPHQL;
+        mutation BulkOperationRunQuery($query: String!) {
+        bulkOperationRunQuery(query: $query) {
+            bulkOperation {
+            id
+            status
+            createdAt
+            }
+            userErrors {
+            field
+            message
+            }
+        }
+        }
+        GRAPHQL;
 
         $response = $this->executeGraphql($mutation, ['query' => $graphqlQuery]);
         $data = $response->json();
@@ -114,41 +103,6 @@ GRAPHQL;
     }
 
     /**
-     * Query the status of the current bulk operation.
-     *
-     * @return array|null Returns bulk operation details or null if none
-     * @throws ShopifyBulkOperationException
-     */
-    public function getCurrentBulkOperation(): ?array
-    {
-        $query = <<<'GRAPHQL'
-query {
-  currentBulkOperation {
-    id
-    status
-    errorCode
-    createdAt
-    completedAt
-    objectCount
-    fileSize
-    url
-    partialDataUrl
-  }
-}
-GRAPHQL;
-
-        $response = $this->executeGraphql($query);
-        $data = $response->json();
-
-        if (!empty($data['errors'])) {
-            $errorMessage = collect($data['errors'])->pluck('message')->implode('; ');
-            throw new ShopifyBulkOperationException("GraphQL errors checking current bulk operation: {$errorMessage}");
-        }
-
-        return $data['data']['currentBulkOperation'] ?? null;
-    }
-
-    /**
      * Cancel the current bulk operation.
      *
      * @throws ShopifyBulkOperationException
@@ -164,19 +118,19 @@ GRAPHQL;
         }
 
         $mutation = <<<'GRAPHQL'
-mutation CancelBulkOperation($id: ID!) {
-  bulkOperationCancel(id: $id) {
-    bulkOperation {
-      id
-      status
-    }
-    userErrors {
-      field
-      message
-    }
-  }
-}
-GRAPHQL;
+        mutation CancelBulkOperation($id: ID!) {
+        bulkOperationCancel(id: $id) {
+            bulkOperation {
+            id
+            status
+            }
+            userErrors {
+            field
+            message
+            }
+        }
+        }
+        GRAPHQL;
 
         $response = $this->executeGraphql($mutation, ['id' => $id]);
         $data = $response->json();
@@ -211,25 +165,25 @@ GRAPHQL;
         int $pollIntervalSeconds = 5,
         int $maxWaitSeconds = 600,
         ?callable $onProgress = null
-    ): array {
-        $startTime = time();
+        ): array {
+            $startTime = time();
 
-        while ((time() - $startTime) < $maxWaitSeconds) {
-            $operation = $this->getCurrentBulkOperation();
+            while ((time() - $startTime) < $maxWaitSeconds) {
+                $operation = $this->getCurrentBulkOperation();
 
-            if (!$operation) {
-                throw new ShopifyBulkOperationException("No active bulk operation found during polling.");
-            }
+                if (!$operation) {
+                    throw new ShopifyBulkOperationException("No active bulk operation found during polling.");
+                }
 
-            if ($onProgress) {
-                $onProgress($operation);
-            }
+                if ($onProgress) {
+                    $onProgress($operation);
+                }
 
-            $status = $operation['status'] ?? 'UNKNOWN';
+                $status = $operation['status'] ?? 'UNKNOWN';
 
-            switch ($status) {
-                case 'COMPLETED':
-                    Log::info("Bulk operation completed successfully", [
+                switch ($status) {
+                    case 'COMPLETED':
+                        Log::info("Bulk operation completed successfully", [
                         'operation_id' => $operation['id'],
                         'object_count' => $operation['objectCount'] ?? 0,
                         'file_size' => $operation['fileSize'] ?? 0,
@@ -254,91 +208,6 @@ GRAPHQL;
         }
 
         throw new ShopifyBulkOperationException("Bulk operation polling timed out after {$maxWaitSeconds} seconds.");
-    }
-
-    /**
-     * Download the JSONL result file from Shopify's signed URL into local storage.
-     *
-     * @throws ShopifyBulkOperationException
-     */
-    public function downloadResult(string $url, ?string $destinationPath = null): string
-    {
-        if (empty($url)) {
-            throw new ShopifyBulkOperationException("Cannot download bulk export: URL is empty (likely 0 records produced).");
-        }
-
-        if (!$destinationPath) {
-            $dir = storage_path('app/shopify/raw');
-            File::ensureDirectoryExists($dir);
-            $destinationPath = $dir . DIRECTORY_SEPARATOR . 'bulk_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.jsonl';
-        } else {
-            File::ensureDirectoryExists(dirname($destinationPath));
-        }
-
-        Log::info("Downloading Shopify bulk operation result to {$destinationPath}");
-
-        try {
-            $response = Http::timeout(300)
-                ->withOptions(['sink' => $destinationPath])
-                ->get($url);
-
-            if (!$response->successful()) {
-                if ($response->status() === 403 || $response->status() === 410) {
-                    throw new ShopifyBulkOperationException("Download URL has expired or access denied (HTTP {$response->status()}).");
-                }
-                throw new ShopifyBulkOperationException("Failed to download JSONL result file: HTTP {$response->status()}");
-            }
-        } catch (\Exception $e) {
-            if ($e instanceof ShopifyBulkOperationException) {
-                throw $e;
-            }
-            Log::error("Exception downloading bulk result file: " . $e->getMessage());
-            throw new ShopifyBulkOperationException("Download failed: " . $e->getMessage(), 0, $e);
-        }
-
-        if (!file_exists($destinationPath) || filesize($destinationPath) === 0) {
-            Log::warning("Downloaded JSONL file is empty or does not exist at {$destinationPath}");
-        }
-
-        return $destinationPath;
-    }
-
-    /**
-     * Memory-efficient stream generator reading JSONL line-by-line.
-     *
-     * @return Generator<int, array>
-     */
-    public function streamJsonl(string $filePath): Generator
-    {
-        if (!file_exists($filePath)) {
-            throw new RuntimeException("JSONL file not found at: {$filePath}");
-        }
-
-        $handle = fopen($filePath, 'r');
-        if ($handle === false) {
-            throw new RuntimeException("Failed to open JSONL file for reading: {$filePath}");
-        }
-
-        try {
-            $lineNumber = 0;
-            while (($line = fgets($handle)) !== false) {
-                $lineNumber++;
-                $trimmed = trim($line);
-                if ($trimmed === '') {
-                    continue;
-                }
-
-                $decoded = json_decode($trimmed, true);
-                if (json_last_error() !== JSON_ERROR_NONE) {
-                    Log::warning("Malformed JSON on line {$lineNumber}: " . json_last_error_msg());
-                    continue;
-                }
-
-                yield $decoded;
-            }
-        } finally {
-            fclose($handle);
-        }
     }
 
     /**
@@ -685,48 +554,48 @@ GRAPHQL;
     public function getCollectionsBulkQuery(): string
     {
         return <<<'GRAPHQL'
-{
-  collections {
-    edges {
-      node {
-        id
-        title
-        handle
-        descriptionHtml
-        updatedAt
-        sortOrder
-        seo {
-          title
-          description
-        }
-        image {
-          url
-          altText
-          width
-          height
-        }
-        ruleSet {
-          appliedDisjunctively
-          rules {
-            column
-            relation
-            condition
-          }
-        }
-        products {
-          edges {
+        {
+        collections {
+            edges {
             node {
-              id
-              handle
-              title
+                id
+                title
+                handle
+                descriptionHtml
+                updatedAt
+                sortOrder
+                seo {
+                title
+                description
+                }
+                image {
+                url
+                altText
+                width
+                height
+                }
+                ruleSet {
+                appliedDisjunctively
+                rules {
+                    column
+                    relation
+                    condition
+                }
+                }
+                products {
+                edges {
+                    node {
+                    id
+                    handle
+                    title
+                    }
+                }
+                }
             }
-          }
+            }
         }
-      }
-    }
-  }
-}
-GRAPHQL;
+        }
+        GRAPHQL;
     }
 
     /**
@@ -735,95 +604,42 @@ GRAPHQL;
     public function getBlogsBulkQuery(): string
     {
         return <<<'GRAPHQL'
-{
-  blogs {
-    edges {
-      node {
-        id
-        title
-        handle
-        commentPolicy
-        tags
-        articles {
-          edges {
+        {
+        blogs {
+            edges {
             node {
-              id
-              title
-              handle
-              body
-              summary
-              tags
-              publishedAt
-              isPublished
-              author {
-                name
-              }
-              image {
-                url
-                altText
-                width
-                height
-              }
+                id
+                title
+                handle
+                commentPolicy
+                tags
+                articles {
+                edges {
+                    node {
+                    id
+                    title
+                    handle
+                    body
+                    summary
+                    tags
+                    publishedAt
+                    isPublished
+                    author {
+                        name
+                    }
+                    image {
+                        url
+                        altText
+                        width
+                        height
+                    }
+                    }
+                }
+                }
             }
-          }
+            }
         }
-      }
-    }
-  }
-}
-GRAPHQL;
-    }
-
-    /**
-     * Execute a GraphQL query against Shopify Admin API.
-     *
-     * @throws ShopifyBulkOperationException
-     */
-    protected function executeGraphql(string $query, array $variables = []): Response
-    {
-        if (empty($this->adminToken)) {
-            throw new ShopifyBulkOperationException("Shopify Admin API token is missing. Please set SHOPIFY_ADMIN_TOKEN in .env.");
         }
-
-        $endpoint = "https://{$this->store}/admin/api/{$this->apiVersion}/graphql.json";
-
-        try {
-            $response = Http::withHeaders([
-                'X-Shopify-Access-Token' => $this->adminToken,
-                'Content-Type' => 'application/json',
-                'Accept' => 'application/json',
-            ])
-            ->timeout(60)
-            ->retry(3, 1000, function ($exception, $request) {
-                // Retry on connection errors or HTTP 429
-                return $exception instanceof \Illuminate\Http\Client\ConnectionException
-                    || ($exception instanceof \Illuminate\Http\Client\RequestException && $exception->response->status() === 429);
-            })
-            ->post($endpoint, [
-                'query' => $query,
-                'variables' => (object) $variables,
-            ]);
-
-            if ($response->status() === 429) {
-                Log::warning("Shopify API rate limit encountered", ['store' => $this->store]);
-                throw new ShopifyBulkOperationException("Shopify API rate limit exceeded (HTTP 429).");
-            }
-
-            if (!$response->successful()) {
-                Log::error("Shopify GraphQL request failed", [
-                    'status' => $response->status(),
-                    'body' => $response->body(),
-                ]);
-                throw new ShopifyBulkOperationException("Shopify API request failed with status {$response->status()}: {$response->body()}");
-            }
-
-            return $response;
-        } catch (\Exception $e) {
-            if ($e instanceof ShopifyBulkOperationException) {
-                throw $e;
-            }
-            Log::error("Shopify GraphQL client exception: " . $e->getMessage());
-            throw new ShopifyBulkOperationException("Failed communicating with Shopify GraphQL API: " . $e->getMessage(), 0, $e);
-        }
+        GRAPHQL;
     }
 }

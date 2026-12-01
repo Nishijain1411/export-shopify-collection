@@ -287,4 +287,73 @@ class ShopifyBulkExporterServiceTest extends TestCase
 
         @unlink($tempFile);
     }
+
+    public function test_client_credentials_exchanges_client_id_and_secret_for_admin_token(): void
+    {
+        Http::fake([
+            "https://{$this->store}/admin/oauth/access_token" => Http::response([
+                'access_token' => 'shpca_generated_token_abc',
+                'scope' => 'read_products,read_content',
+                'expires_in' => 86400,
+            ], 200),
+            "https://{$this->store}/admin/api/{$this->apiVersion}/graphql.json" => Http::response([
+                'data' => [
+                    'currentBulkOperation' => [
+                        'id' => 'gid://shopify/BulkOperation/555',
+                        'status' => 'COMPLETED',
+                        'url' => null,
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $exporter = new ShopifyBulkExporter(
+            store: $this->store,
+            adminToken: null,
+            apiVersion: $this->apiVersion,
+            webhookSecret: null,
+            clientId: 'test_client_id',
+            clientSecret: 'test_client_secret'
+        );
+
+        $current = $exporter->getCurrentBulkOperation();
+
+        $this->assertSame('COMPLETED', $current['status']);
+
+        Http::assertSent(function ($request) {
+            if ($request->url() === "https://{$this->store}/admin/oauth/access_token") {
+                return $request['client_id'] === 'test_client_id'
+                    && $request['client_secret'] === 'test_client_secret'
+                    && $request['grant_type'] === 'client_credentials';
+            }
+
+            return $request->hasHeader('X-Shopify-Access-Token', 'shpca_generated_token_abc');
+        });
+    }
+
+    public function test_client_credentials_refreshes_token_once_on_401(): void
+    {
+        Http::fake([
+            "https://{$this->store}/admin/oauth/access_token" => Http::sequence()
+                ->push(['access_token' => 'shpca_stale_token', 'expires_in' => 86400], 200)
+                ->push(['access_token' => 'shpca_fresh_token', 'expires_in' => 86400], 200),
+            "https://{$this->store}/admin/api/{$this->apiVersion}/graphql.json" => Http::sequence()
+                ->push(['errors' => 'Invalid API key or access token'], 401)
+                ->push(['data' => ['currentBulkOperation' => ['id' => 'gid://shopify/BulkOperation/777', 'status' => 'RUNNING']]], 200),
+        ]);
+
+        $exporter = new ShopifyBulkExporter(
+            store: $this->store,
+            adminToken: null,
+            apiVersion: $this->apiVersion,
+            webhookSecret: null,
+            clientId: 'test_client_id_refresh',
+            clientSecret: 'test_client_secret_refresh'
+        );
+
+        $current = $exporter->getCurrentBulkOperation();
+
+        $this->assertSame('RUNNING', $current['status']);
+        $this->assertSame('gid://shopify/BulkOperation/777', $current['id']);
+    }
 }
